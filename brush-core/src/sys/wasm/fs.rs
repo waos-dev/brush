@@ -89,6 +89,10 @@ impl crate::openfiles::Stream for NullStream {
     fn clone_box(&self) -> Box<dyn crate::openfiles::Stream> {
         Box::new(*self)
     }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }
 
 /// Opens a null `OpenFile` backed by an in-memory sink/EOF stream.

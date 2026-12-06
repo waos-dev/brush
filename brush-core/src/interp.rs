@@ -498,9 +498,9 @@ async fn spawn_pipeline_processes(
         pipe_writers.reserve_exact(pipeline_len - 1);
 
         for _ in 0..(pipeline_len - 1) {
-            let (reader, writer) = sys::pipes::pipe()?;
-            pipe_readers.push(Some(reader.into()));
-            pipe_writers.push(Some(writer.into()));
+            let (reader, writer) = shell.pipe()?;
+            pipe_readers.push(Some(reader));
+            pipe_writers.push(Some(writer));
         }
         // Push `None` to the readers; it will be popped off by the *first* command, which will
         // mean that command gets its stdin from the execution parameters' current stdin.
@@ -779,8 +779,8 @@ impl Execute for ast::CoprocessCommand {
         }
 
         // Set up the pipes that we'll use to communicate with the coprocess.
-        let (stdin_reader, stdin_writer) = sys::pipes::pipe()?;
-        let (stdout_reader, stdout_writer) = sys::pipes::pipe()?;
+        let (stdin_reader, stdin_writer) = shell.pipe()?;
+        let (stdout_reader, stdout_writer) = shell.pipe()?;
 
         // Allocate new fds in the (parent) shell for the read end of the coprocess's stdout
         // and the write end of the coprocess's stdin.
@@ -1960,7 +1960,7 @@ pub(crate) async fn setup_redirect(
                 io_here.doc.flatten()
             };
 
-            let f = setup_open_file_with_contents(io_here_doc.as_str())?;
+            let f = setup_open_file_with_contents(shell, io_here_doc.as_str())?;
 
             params.open_files.set_fd(fd_num, f);
         }
@@ -1972,7 +1972,7 @@ pub(crate) async fn setup_redirect(
             let mut expanded_word = expansion::basic_expand_word(shell, params, word).await?;
             expanded_word.push('\n');
 
-            let f = setup_open_file_with_contents(expanded_word.as_str())?;
+            let f = setup_open_file_with_contents(shell, expanded_word.as_str())?;
 
             params.open_files.set_fd(fd_num, f);
         }
@@ -2048,8 +2048,7 @@ fn setup_process_substitution(
     child_params.process_group_policy = ProcessGroupPolicy::SameProcessGroup;
 
     // Set up pipe so we can connect to the command.
-    let (reader, writer) = sys::pipes::pipe()?;
-    let (reader, writer) = (reader.into(), writer.into());
+    let (reader, writer) = shell.pipe()?;
 
     let target_file = match kind {
         ast::ProcessSubstitutionKind::Read => {
@@ -2086,14 +2085,17 @@ fn setup_process_substitution(
     Ok((candidate_fd_num, target_file))
 }
 
-fn setup_open_file_with_contents(contents: &str) -> Result<OpenFile, error::Error> {
-    let (reader, mut writer) = sys::pipes::pipe()?;
+fn setup_open_file_with_contents(
+    shell: &Shell<impl extensions::ShellExtensions>,
+    contents: &str,
+) -> Result<OpenFile, error::Error> {
+    let (reader, mut writer) = shell.pipe()?;
 
     let bytes = contents.as_bytes();
 
     // ast-grep-ignore: platform-cfg-outside-sys
     #[cfg(any(target_os = "linux", target_os = "android"))]
-    {
+    if let OpenFile::PipeReader(reader) = &reader {
         use std::os::fd::AsFd as _;
 
         let len = i32::try_from(bytes.len())
@@ -2104,7 +2106,7 @@ fn setup_open_file_with_contents(contents: &str) -> Result<OpenFile, error::Erro
     writer.write_all(bytes)?;
     drop(writer);
 
-    Ok(reader.into())
+    Ok(reader)
 }
 
 // Sizes depend on the platform's types, so they're only checked where they were measured.

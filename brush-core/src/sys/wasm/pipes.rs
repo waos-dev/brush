@@ -91,6 +91,10 @@ impl Stream for PipeReader {
     fn clone_box(&self) -> Box<dyn Stream> {
         Box::new(self.clone())
     }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }
 
 impl From<PipeReader> for OpenFile {
@@ -146,6 +150,10 @@ impl std::io::Write for PipeWriter {
 impl Stream for PipeWriter {
     fn clone_box(&self) -> Box<dyn Stream> {
         Box::new(self.clone())
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
 }
 

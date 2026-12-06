@@ -64,6 +64,12 @@ pub struct DefaultErrorFormatter;
 
 impl ErrorFormatter for DefaultErrorFormatter {}
 
+/// A pipe a [`ProcessLauncher`] made: its read end and its write end.
+pub type Pipe = (
+    Box<dyn crate::openfiles::Stream>,
+    Box<dyn crate::openfiles::Stream>,
+);
+
 /// Trait for launching the processes a shell runs.
 ///
 /// These are the external programs that commands resolve to, once the shell has
@@ -104,6 +110,17 @@ pub trait ProcessLauncher: Clone + Default + Send + Sync + 'static {
     ///
     /// * `request` - The process to start.
     fn spawn(&self, request: LaunchRequest) -> Result<ChildProcess, std::io::Error>;
+
+    /// Makes a pipe of the launcher's own: its read end and its write end. This is for a
+    /// launcher whose processes can't be given the platform's pipes (e.g., one that starts
+    /// them through a host's API, on a platform with no pipes of its own); it finds the
+    /// ends among the files of the processes it's asked to start (see
+    /// [`Stream::as_any`](crate::openfiles::Stream::as_any)).
+    ///
+    /// By default, it makes none, and the shell uses the platform's pipes.
+    fn pipe(&self) -> Result<Option<Pipe>, std::io::Error> {
+        Ok(None)
+    }
 
     /// Replaces the shell's process with a new one, for `exec`. Returns only if
     /// that fails, with the reason why.

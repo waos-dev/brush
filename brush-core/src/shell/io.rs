@@ -2,9 +2,21 @@
 
 use std::io::Write;
 
-use crate::{error, extensions, ioutils};
+use crate::extensions::ProcessLauncher as _;
+use crate::openfiles::OpenFile;
+use crate::{error, extensions, ioutils, sys};
 
 impl<SE: extensions::ShellExtensions> crate::Shell<SE> {
+    /// Makes a pipe, returning its read end and its write end: one of the process
+    /// launcher's own, if it makes them, or else one of the platform's.
+    pub(crate) fn pipe(&self) -> Result<(OpenFile, OpenFile), error::Error> {
+        if let Some((reader, writer)) = self.process_launcher().pipe()? {
+            return Ok((OpenFile::Stream(reader), OpenFile::Stream(writer)));
+        }
+        let (reader, writer) = sys::pipes::pipe()?;
+        Ok((reader.into(), writer.into()))
+    }
+
     /// Returns a value that can be used to write to the shell's currently configured
     /// standard output stream using `write!` et al.
     pub fn stdout(&self) -> impl std::io::Write + 'static {

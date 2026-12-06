@@ -344,6 +344,7 @@ impl InputReader {
                     // A deadline too far off to represent is no deadline at all.
                     deadline: timeout.and_then(|t| Instant::now().checked_add(t)),
                     unread: VecDeque::new(),
+                    ended: false,
                 },
             ),
             pending: VecDeque::new(),
@@ -413,14 +414,33 @@ struct PolledInput {
     input: brush_core::openfiles::OpenFile,
     /// Optional deadline for timeout.
     deadline: Option<Instant>,
-    /// Bytes given back after a read that would have blocked, to read again first.
+    /// Bytes given back after a read that would have blocked, or that arrived while
+    /// waiting for input, to read again first.
     unread: VecDeque<u8>,
+    /// Whether waiting for input found the input's end.
+    ended: bool,
+}
+
+impl PolledInput {
+    /// Waits for the input's next byte, which the next read gives after any given back, or
+    /// for the input's end, without holding up the shell's other tasks.
+    async fn wait_for_input(&mut self) -> std::io::Result<()> {
+        let mut byte = [0u8; 1];
+        match self.input.read_async(&mut byte).await? {
+            0 => self.ended = true,
+            _ => self.unread.extend(byte),
+        }
+        Ok(())
+    }
 }
 
 impl Read for PolledInput {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         if !self.unread.is_empty() {
             return self.unread.read(buf);
+        }
+        if self.ended {
+            return Ok(0);
         }
         if let Some(deadline) = self.deadline {
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -494,7 +514,7 @@ async fn read_line_with_reader(
 
             // Let whatever feeds the input (on wasm, another task writing to the
             // pipe) run, then try again.
-            InputEvent::WouldBlock => tokio::task::yield_now().await,
+            InputEvent::WouldBlock => reader.input.get_mut().wait_for_input().await?,
 
             InputEvent::CtrlD => {
                 // At line start = EOF, mid-input = flush current input.

@@ -51,6 +51,10 @@ impl brush_core::openfiles::Stream for NotReadyYet {
         Box::new(self.clone())
     }
 
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
     #[cfg(unix)]
     fn try_clone_to_owned(&self) -> Result<std::os::fd::OwnedFd, brush_core::Error> {
         Err(brush_core::ErrorKind::CannotConvertToNativeFd.into())

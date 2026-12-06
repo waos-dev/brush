@@ -17,6 +17,35 @@ pub trait Stream: std::io::Read + std::io::Write + Send + Sync {
     /// Clones the stream into a boxed trait object.
     fn clone_box(&self) -> Box<dyn Stream>;
 
+    /// Returns the stream as [`Any`](std::any::Any), so that whoever made it can tell it
+    /// from other streams: e.g., a process launcher that finds one of its own pipes among
+    /// the files of a process to start.
+    fn as_any(&self) -> &dyn std::any::Any;
+
+    /// Reads from the stream, waiting for something to read without holding up the
+    /// shell's other tasks. By default this is the stream's own `read`, tried again after
+    /// letting other tasks run for as long as it fails with
+    /// [`std::io::ErrorKind::WouldBlock`].
+    ///
+    /// # Arguments
+    ///
+    /// * `buf` - The buffer to read into.
+    fn read_async<'a>(
+        &'a mut self,
+        buf: &'a mut [u8],
+    ) -> std::pin::Pin<Box<dyn Future<Output = std::io::Result<usize>> + Send + 'a>> {
+        Box::pin(async move {
+            loop {
+                match self.read(buf) {
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        tokio::task::yield_now().await;
+                    }
+                    result => return result,
+                }
+            }
+        })
+    }
+
     /// Converts the stream into an `OwnedFd`. Returns an error if the operation
     /// is not supported or if it fails.
     #[cfg(unix)] // ast-grep-ignore: platform-cfg-outside-sys
@@ -225,6 +254,21 @@ impl From<std::io::PipeReader> for OpenFile {
 impl From<std::io::PipeWriter> for OpenFile {
     fn from(writer: std::io::PipeWriter) -> Self {
         Self::PipeWriter(Arc::new(writer))
+    }
+}
+
+impl OpenFile {
+    /// Reads from the file. Where it's a [`Stream`] with nothing to read yet, this waits
+    /// without holding up the shell's other tasks (see [`Stream::read_async`]).
+    ///
+    /// # Arguments
+    ///
+    /// * `buf` - The buffer to read into.
+    pub async fn read_async(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Stream(stream) => stream.read_async(buf).await,
+            _ => std::io::Read::read(self, buf),
+        }
     }
 }
 

@@ -857,10 +857,8 @@ pub(crate) async fn invoke_command_in_subshell_and_get_output(
     params.process_group_policy = ProcessGroupPolicy::SameProcessGroup;
 
     // Set up pipe so we can read the output.
-    let (reader, writer) = sys::pipes::pipe()?;
-    params.set_fd(OpenFiles::STDOUT_FD, writer.into());
-
-    let mut async_reader = sys::async_pipe::AsyncPipeReader::new(reader)?;
+    let (mut output, writer) = SubstitutionOutput::pipe(shell)?;
+    params.set_fd(OpenFiles::STDOUT_FD, writer);
 
     // The command may block writing to the pipe (e.g., a builtin writing more than the
     // pipe's buffer holds), so don't run it on a thread that drives the runtime's I/O:
@@ -870,7 +868,7 @@ pub(crate) async fn invoke_command_in_subshell_and_get_output(
         .spawn_blocking(run_substitution_command(subshell, params, s))
         .await;
 
-    let output_str = async_reader.read_to_string().await?;
+    let output_str = output.read_to_string().await?;
 
     // Now observe the command's completion.
     let run_result = cmd_join_handle.await?;
@@ -883,6 +881,47 @@ pub(crate) async fn invoke_command_in_subshell_and_get_output(
     // shell to run the substitution.
 
     Ok(output_str)
+}
+
+/// The read end of the pipe a command substitution's output is written to.
+enum SubstitutionOutput {
+    /// One of the platform's pipes.
+    Platform(sys::async_pipe::AsyncPipeReader),
+    /// One of the process launcher's own pipes.
+    Launcher(Box<dyn openfiles::Stream>),
+}
+
+impl SubstitutionOutput {
+    /// Makes a pipe, returning its read end and its write end: one of the process
+    /// launcher's own, if it makes them, or else one of the platform's.
+    fn pipe(
+        shell: &Shell<impl extensions::ShellExtensions>,
+    ) -> Result<(Self, openfiles::OpenFile), error::Error> {
+        if let Some((reader, writer)) = shell.process_launcher().pipe()? {
+            return Ok((Self::Launcher(reader), openfiles::OpenFile::Stream(writer)));
+        }
+        let (reader, writer) = sys::pipes::pipe()?;
+        let reader = sys::async_pipe::AsyncPipeReader::new(reader)?;
+        Ok((Self::Platform(reader), writer.into()))
+    }
+
+    /// Reads everything written to the pipe, until all of its write ends are gone.
+    async fn read_to_string(&mut self) -> std::io::Result<String> {
+        let reader = match self {
+            Self::Platform(reader) => return reader.read_to_string().await,
+            Self::Launcher(reader) => reader,
+        };
+        let mut bytes = vec![];
+        let mut chunk = [0u8; 4096];
+        loop {
+            match reader.read_async(&mut chunk).await? {
+                0 => break,
+                count => bytes.extend_from_slice(&chunk[..count]),
+            }
+        }
+        String::from_utf8(bytes)
+            .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))
+    }
 }
 
 async fn run_substitution_command(

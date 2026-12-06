@@ -42,6 +42,10 @@ impl openfiles::Stream for FailingReaderWriter {
         Box::new(self.clone())
     }
 
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
     #[cfg(unix)] // ast-grep-ignore: platform-cfg-outside-sys
     fn try_clone_to_owned(&self) -> Result<std::os::fd::OwnedFd, crate::error::Error> {
         Err(crate::error::ErrorKind::CannotConvertToNativeFd.into())

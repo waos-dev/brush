@@ -1,4 +1,4 @@
-use std::io::{Read, Write};
+use std::io::Write;
 
 use brush_core::{ErrorKind, ExecutionExitCode, ExecutionResult, builtins, env, error, variables};
 
@@ -156,7 +156,7 @@ impl MapFileCommand {
             let mut saw_delimiter = false;
 
             loop {
-                match input_file.read(&mut buf) {
+                match input_file.read_async(&mut buf).await {
                     Ok(0) => break,                                         // End of input
                     Ok(1) if buf[0] == b'\x03' => break,                    // Ctrl+C
                     Ok(1) if buf[0] == b'\x04' && line.is_empty() => break, // Ctrl+D
