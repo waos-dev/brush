@@ -911,14 +911,10 @@ impl SubstitutionOutput {
             Self::Platform(reader) => return reader.read_to_string().await,
             Self::Launcher(reader) => reader,
         };
+        // The command writes from a thread of its own (see `ProcessLauncher::pipe`), so it
+        // goes on while this waits for what it writes.
         let mut bytes = vec![];
-        let mut chunk = [0u8; 4096];
-        loop {
-            match reader.read_async(&mut chunk).await? {
-                0 => break,
-                count => bytes.extend_from_slice(&chunk[..count]),
-            }
-        }
+        std::io::Read::read_to_end(reader, &mut bytes)?;
         String::from_utf8(bytes)
             .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))
     }

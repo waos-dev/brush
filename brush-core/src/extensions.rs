@@ -117,6 +117,11 @@ pub trait ProcessLauncher: Clone + Default + Send + Sync + 'static {
     /// ends among the files of the processes it's asked to start (see
     /// [`Stream::as_any`](crate::openfiles::Stream::as_any)).
     ///
+    /// The shell reads and writes the ends as it does a platform's pipe: a read waits for
+    /// something to read, and a write for room. A command that may wait so runs as a task
+    /// that may block (see [`TaskSpawner::spawn_blocking`]), so the launcher's host runs
+    /// those on threads of their own.
+    ///
     /// By default, it makes none, and the shell uses the platform's pipes.
     fn pipe(&self) -> Result<Option<Pipe>, std::io::Error> {
         Ok(None)
