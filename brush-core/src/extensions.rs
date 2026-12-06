@@ -127,6 +127,23 @@ pub trait ProcessLauncher: Clone + Default + Send + Sync + 'static {
         Ok(None)
     }
 
+    /// Opens a file of the launcher's own for a redirection (`> out.txt`), at the absolute
+    /// `path`: one it can give a process it starts as one of its files. This is for a launcher
+    /// that can't give its processes a file the shell opened itself (e.g., one whose host knows
+    /// the shell's files by another name than the shell does); it finds the file among the
+    /// files of the processes it's asked to start (see
+    /// [`Stream::as_any`](crate::openfiles::Stream::as_any)).
+    ///
+    /// By default, it opens none, and the shell opens the file as any other.
+    fn open_file(
+        &self,
+        path: &std::path::Path,
+        options: crate::openfiles::OpenOptions,
+    ) -> Result<Option<Box<dyn crate::openfiles::Stream>>, std::io::Error> {
+        let _ = (path, options);
+        Ok(None)
+    }
+
     /// Replaces the shell's process with a new one, for `exec`. Returns only if
     /// that fails, with the reason why.
     ///

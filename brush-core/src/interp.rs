@@ -784,8 +784,8 @@ impl Execute for ast::CoprocessCommand {
 
         // Allocate new fds in the (parent) shell for the read end of the coprocess's stdout
         // and the write end of the coprocess's stdin.
-        let stdout_fd = shell.open_files_mut().add(stdout_reader.into())?;
-        let stdin_fd = shell.open_files_mut().add(stdin_writer.into())?;
+        let stdout_fd = shell.open_files_mut().add(stdout_reader)?;
+        let stdin_fd = shell.open_files_mut().add(stdin_writer)?;
 
         // Crete a subshell that the coprocess will own and run in.
         let mut child_shell = shell.clone();
@@ -795,10 +795,10 @@ impl Execute for ast::CoprocessCommand {
         let mut child_params = params.clone();
         child_params
             .open_files
-            .set_fd(OpenFiles::STDIN_FD, stdin_reader.into());
+            .set_fd(OpenFiles::STDIN_FD, stdin_reader);
         child_params
             .open_files
-            .set_fd(OpenFiles::STDOUT_FD, stdout_writer.into());
+            .set_fd(OpenFiles::STDOUT_FD, stdout_writer);
 
         let body = self.body.clone();
         let join_handle = shell.task_spawner().spawn(async move {
@@ -1774,7 +1774,7 @@ pub(crate) async fn setup_redirect(
         ast::IoRedirect::File(specified_fd_num, kind, target) => {
             match target {
                 ast::IoFileRedirectTarget::Filename(f) => {
-                    let mut options = std::fs::File::options();
+                    let mut options = openfiles::OpenOptions::default();
 
                     let mut expanded_fields =
                         expansion::full_expand_and_split_word(shell, params, f).await?;
@@ -1789,7 +1789,7 @@ pub(crate) async fn setup_redirect(
                     let default_fd_if_unspecified = get_default_fd_for_redirect_kind(kind);
                     match kind {
                         ast::IoFileRedirectKind::Read => {
-                            options.read(true);
+                            options.read = true;
                         }
                         ast::IoFileRedirectKind::Write => {
                             if shell
@@ -1799,44 +1799,44 @@ pub(crate) async fn setup_redirect(
                                 // First check to see if the path points to an existing regular
                                 // file.
                                 if !expanded_file_path.is_file() {
-                                    options.create(true);
+                                    options.create = true;
                                 } else {
-                                    options.create_new(true);
+                                    options.create_new = true;
                                 }
-                                options.write(true);
+                                options.write = true;
                             } else {
-                                options.create(true);
-                                options.write(true);
-                                options.truncate(true);
+                                options.create = true;
+                                options.write = true;
+                                options.truncate = true;
                             }
                         }
                         ast::IoFileRedirectKind::Append => {
-                            options.create(true);
-                            options.append(true);
+                            options.create = true;
+                            options.append = true;
                         }
                         ast::IoFileRedirectKind::ReadAndWrite => {
-                            options.create(true);
-                            options.read(true);
-                            options.write(true);
+                            options.create = true;
+                            options.read = true;
+                            options.write = true;
                         }
                         ast::IoFileRedirectKind::Clobber => {
-                            options.create(true);
-                            options.write(true);
-                            options.truncate(true);
+                            options.create = true;
+                            options.write = true;
+                            options.truncate = true;
                         }
                         ast::IoFileRedirectKind::DuplicateInput => {
-                            options.read(true);
+                            options.read = true;
                         }
                         ast::IoFileRedirectKind::DuplicateOutput => {
-                            options.create(true);
-                            options.write(true);
+                            options.create = true;
+                            options.write = true;
                         }
                     }
 
                     let fd_num = specified_fd_num.unwrap_or(default_fd_if_unspecified);
 
                     let opened_file = shell
-                        .open_file(&options, &expanded_file_path, params)
+                        .open_file_for_redirection(options, &expanded_file_path, params)
                         .map_err(|err| {
                             error::ErrorKind::RedirectionFailure(
                                 expanded_file_path.to_string_lossy().to_string(),
@@ -1997,15 +1997,16 @@ fn setup_redirect_output_and_error_to(
 ) -> Result<(), error::Error> {
     let abs_file_path: PathBuf = shell.absolute_path(Path::new(file_path));
 
-    let mut file_options = std::fs::File::options();
-    file_options
-        .create(true)
-        .write(true)
-        .truncate(!append)
-        .append(append);
+    let file_options = openfiles::OpenOptions {
+        create: true,
+        write: true,
+        truncate: !append,
+        append,
+        ..openfiles::OpenOptions::default()
+    };
 
     let stdout_file = shell
-        .open_file(&file_options, &abs_file_path, params)
+        .open_file_for_redirection(file_options, &abs_file_path, params)
         .map_err(|err| {
             error::ErrorKind::RedirectionFailure(
                 abs_file_path.to_string_lossy().to_string(),

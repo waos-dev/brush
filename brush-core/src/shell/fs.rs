@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use normalize_path::NormalizePath as _;
 
+use crate::extensions::ProcessLauncher as _;
+
 use crate::{
     ExecutionParameters, ShellFd,
     env::{EnvironmentLookup, EnvironmentScope},
@@ -240,26 +242,56 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         path: impl AsRef<Path>,
         params: &ExecutionParameters,
     ) -> Result<openfiles::OpenFile, std::io::Error> {
-        // Give platform-specific code a chance to handle special files
-        // (e.g. /dev/null on Windows, which needs to open NUL instead).
+        if let Some(special) = self.open_special_file(path.as_ref(), params) {
+            return special;
+        }
+        Ok(options.open(self.absolute_path(path.as_ref()))?.into())
+    }
+
+    /// Opens the file a redirection names, as [`Self::open_file`] does, except that the
+    /// process launcher opens it where it opens files of its own.
+    ///
+    /// # Arguments
+    ///
+    /// * `options` - The options to use opening the file.
+    /// * `path` - The path to the file to open; may be relative to the shell's working directory.
+    /// * `params` - Execution parameters.
+    pub(crate) fn open_file_for_redirection(
+        &self,
+        options: openfiles::OpenOptions,
+        path: impl AsRef<Path>,
+        params: &ExecutionParameters,
+    ) -> Result<openfiles::OpenFile, std::io::Error> {
+        if let Some(special) = self.open_special_file(path.as_ref(), params) {
+            return special;
+        }
+        let path_to_open = self.absolute_path(path.as_ref());
+        if let Some(stream) = self.process_launcher().open_file(&path_to_open, options)? {
+            return Ok(openfiles::OpenFile::Stream(stream));
+        }
+        Ok(options.to_std().open(path_to_open)?.into())
+    }
+
+    /// Opens `path` where it names a special file: one the platform handles itself (e.g.,
+    /// `/dev/null` on Windows, which needs to open NUL instead), or one of the shell's file
+    /// descriptors (`/dev/fd/N`).
+    fn open_special_file(
+        &self,
+        path: &Path,
+        params: &ExecutionParameters,
+    ) -> Option<Result<openfiles::OpenFile, std::io::Error>> {
         // This is checked before absolute_path so that paths like /dev/null
         // are intercepted on platforms where they aren't valid native paths.
-        if let Some(result) = crate::sys::fs::try_open_special_open_file(path.as_ref()) {
-            return result;
+        if let Some(result) = crate::sys::fs::try_open_special_open_file(path) {
+            return Some(result);
         }
-
-        let path_to_open = self.absolute_path(path.as_ref());
 
         // See if this is a reference to a file descriptor. These paths should
         // reflect the shell's current execution fds, which can differ from the
         // host process fds after redirections like here-docs.
-        if let Some(fd_num) = shell_fd_path_to_fd(&path_to_open)
-            && let Some(open_file) = params.try_fd(self, fd_num)
-        {
-            return Ok(open_file);
-        }
-
-        Ok(options.open(path_to_open)?.into())
+        let path_to_open = self.absolute_path(path);
+        let fd_num = shell_fd_path_to_fd(&path_to_open)?;
+        params.try_fd(self, fd_num).map(Ok)
     }
 
     /// Replaces the shell's currently configured open files with the given set.

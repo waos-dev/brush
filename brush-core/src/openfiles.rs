@@ -33,6 +33,44 @@ pub trait Stream: std::io::Read + std::io::Write + Send + Sync {
     fn try_borrow_as_fd(&self) -> Result<std::os::fd::BorrowedFd<'_>, error::Error>;
 }
 
+/// How a redirection opens its file: the choices of [`std::fs::OpenOptions`], in a form a
+/// process launcher that opens files of its own can read (see
+/// [`ProcessLauncher::open_file`](crate::extensions::ProcessLauncher::open_file)).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is one of std's independent choices"
+)]
+pub struct OpenOptions {
+    /// Open for reading.
+    pub read: bool,
+    /// Open for writing.
+    pub write: bool,
+    /// Write at the file's end.
+    pub append: bool,
+    /// Empty the file as it is opened.
+    pub truncate: bool,
+    /// Create the file if it isn't there.
+    pub create: bool,
+    /// Create the file, and fail if it is there already.
+    pub create_new: bool,
+}
+
+impl OpenOptions {
+    /// The same choices as [`std::fs::OpenOptions`].
+    pub fn to_std(self) -> std::fs::OpenOptions {
+        let mut options = std::fs::File::options();
+        options
+            .read(self.read)
+            .write(self.write)
+            .append(self.append)
+            .truncate(self.truncate)
+            .create(self.create)
+            .create_new(self.create_new);
+        options
+    }
+}
+
 /// Represents a file open in a shell context.
 ///
 /// File- and pipe-backed variants hold their handle behind an [`Arc`], so cloning an `OpenFile`
