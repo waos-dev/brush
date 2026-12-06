@@ -1960,7 +1960,7 @@ pub(crate) async fn setup_redirect(
                 io_here.doc.flatten()
             };
 
-            let f = setup_open_file_with_contents(shell, io_here_doc.as_str())?;
+            let f = setup_open_file_with_contents(shell, io_here_doc).await?;
 
             params.open_files.set_fd(fd_num, f);
         }
@@ -1972,7 +1972,7 @@ pub(crate) async fn setup_redirect(
             let mut expanded_word = expansion::basic_expand_word(shell, params, word).await?;
             expanded_word.push('\n');
 
-            let f = setup_open_file_with_contents(shell, expanded_word.as_str())?;
+            let f = setup_open_file_with_contents(shell, expanded_word).await?;
 
             params.open_files.set_fd(fd_num, f);
         }
@@ -2085,13 +2085,13 @@ fn setup_process_substitution(
     Ok((candidate_fd_num, target_file))
 }
 
-fn setup_open_file_with_contents(
+async fn setup_open_file_with_contents(
     shell: &Shell<impl extensions::ShellExtensions>,
-    contents: &str,
+    contents: String,
 ) -> Result<OpenFile, error::Error> {
     let (reader, mut writer) = shell.pipe()?;
 
-    let bytes = contents.as_bytes();
+    let bytes = contents.into_bytes();
 
     // ast-grep-ignore: platform-cfg-outside-sys
     #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -2103,8 +2103,15 @@ fn setup_open_file_with_contents(
         nix::fcntl::fcntl(reader.as_fd(), nix::fcntl::FcntlArg::F_SETPIPE_SZ(len))?;
     }
 
-    writer.write_all(bytes)?;
-    drop(writer);
+    // The pipe may hold less than the contents, and whatever is to read them hasn't
+    // started yet: they're written by a task that may block, which nothing waits for. A
+    // reader that doesn't read them all ends the task's write with an error.
+    let _detached = shell
+        .task_spawner()
+        .spawn_blocking(async move {
+            let _ = writer.write_all(&bytes);
+        })
+        .await;
 
     Ok(reader)
 }
