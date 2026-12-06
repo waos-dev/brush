@@ -65,9 +65,11 @@ pub fn split_paths<T: AsRef<std::ffi::OsStr> + ?Sized>(
         .into_iter()
 }
 
-/// Virtual `/dev/null` stream for wasm: reads return EOF and writes are discarded.
+/// Virtual `/dev/null` stream for wasm: reads return EOF and writes are discarded. It's
+/// public so that a process launcher can tell it from other streams among the files of a
+/// process to start, and give the process a null device of its own.
 #[derive(Clone, Copy)]
-struct NullStream;
+pub struct NullStream;
 
 impl std::io::Read for NullStream {
     fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
